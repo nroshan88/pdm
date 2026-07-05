@@ -1,0 +1,5 @@
+docker compose up
+
+python influx_client.py
+
+streamlit run dashboard.py
