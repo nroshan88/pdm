@@ -9,10 +9,10 @@ print("Generating realistic sensor data...")
 
 # Generate realistic time-series data
 np.random.seed(42)
-dates = pd.date_range(end=datetime.utcnow(), periods=200, freq='5min')
+dates = pd.date_range(end=datetime.utcnow(), periods=400, freq='5min')
 
 data = []
-for i in range(200):
+for i in range(400):
     base_temp = 45 + np.sin(i/20) * 8
     data.append({
         "time": dates[i],

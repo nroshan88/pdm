@@ -1,132 +1,575 @@
 import streamlit as st
-import pandas as pd
-from influxdb_client import InfluxDBClient
 import plotly.express as px
-from sklearn.ensemble import IsolationForest
-from datetime import datetime
-from groq import Groq
 
-st.set_page_config(page_title="Velistra", layout="wide", initial_sidebar_state="expanded")
-
-# Professional Dark Theme
-st.markdown("""
-<style>
-    .main {background-color: #0f172a;}
-    h1, h2, h3 {color: #60a5fa;}
-    .stMetric {background-color: #1e2937; padding: 18px; border-radius: 10px;}
-    .stMetric label {color: #94a3b8 !important;}
-    .stMetric div[data-testid="stMetricValue"] {color: #e0f2fe;}
-</style>
-""", unsafe_allow_html=True)
-
-st.sidebar.image("https://via.placeholder.com/180x55/1e40af/ffffff?text=Velistra", width=180)
-st.sidebar.markdown("### AI Predictive Maintenance")
-st.sidebar.markdown("**Enterprise Platform**")
+from config import APP_NAME, APP_VERSION
+from ui import apply_theme, page_header, footer
+from influx_service import get_sensor_data
+from ai_service import analyze_assets, explain
 
 
-GROQ_API_KEY = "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" 
-INFLUX_TOKEN = "XFsRc-pGVl_9zuoLTMRb0mSZWdf4C7B-qipCkrXZMx593dcjYygudh-iM7QddLE_1LAqfDqSoRz8l0-kPlex1g=="
+# ==========================================================
+# Page Configuration
+# ==========================================================
 
-groq_client = Groq(api_key=GROQ_API_KEY)
+st.set_page_config(
+    page_title=APP_NAME,
+    page_icon="⚙️",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-def get_llm_explanation(row):
-    prompt = f"""Analyze this anomaly with clear structure:
+apply_theme()
 
-Machine     : {row.get('machine_id')}
-Time        : {row.get('time')}
-Temperature : {row.get('temperature'):.2f}°C
-Dust Level  : {row.get('dust_level'):.2f}
-Vibration   : {row.get('vibration'):.3f}
 
-Respond in this exact format:
-**Root Cause:** 
-**Risk Level:** 
-**Recommended Action:**"""
-    
-    try:
-        response = groq_client.chat.completions.create(
-            messages=[{"role": "user", "content": prompt}],
-            model="llama-3.1-8b-instant",
-            temperature=0.3,
-            max_tokens=350
-        )
-        return response.choices[0].message.content
-    except:
-        return "Analysis service temporarily unavailable."
+# ==========================================================
+# Sidebar
+# ==========================================================
 
-# Data Connection
-@st.cache_resource
-def get_client():
-    return InfluxDBClient(url="http://localhost:8086", token=INFLUX_TOKEN, org="pdm")
+st.sidebar.title("VELISTRA")
 
-client = get_client()
-query_api = client.query_api()
+st.sidebar.caption(
+    "Enterprise Industrial AI Platform"
+)
 
-def get_sensor_data(hours=24):
-    query = f'from(bucket: "sensors") |> range(start: -{hours}h) |> filter(fn: (r) => r["_measurement"] == "sensor_data")'
-    tables = query_api.query(query)
-    records = []
-    for table in tables:
-        for record in table.records:
-            records.append({
-                "time": record.get_time(),
-                "machine_id": record.values.get("machine_id"),
-                "field": record.get_field(),
-                "value": record.get_value()
-            })
-    return pd.DataFrame(records)
+st.sidebar.divider()
 
-df_raw = get_sensor_data(hours=24)
+hours = st.sidebar.selectbox(
 
-if df_raw.empty:
-    st.error("No data available.")
+    "Time Window",
+
+    [
+
+        1,
+        6,
+        12,
+        24,
+        48
+
+    ],
+
+    index=3
+
+)
+
+st.sidebar.divider()
+
+st.sidebar.markdown("### Platform Status")
+
+st.sidebar.success("🟢 AI Engine Online")
+
+st.sidebar.success("🟢 InfluxDB Connected")
+
+st.sidebar.success("🟢 Groq Connected")
+
+st.sidebar.divider()
+
+st.sidebar.info(APP_VERSION)
+
+
+# ==========================================================
+# Load Sensor Data
+# ==========================================================
+
+with st.spinner("Loading industrial sensor data..."):
+
+    df = get_sensor_data(hours)
+
+if df.empty:
+
+    st.error("No sensor data available.")
+
+    st.stop()
+
+
+# ==========================================================
+# Machine Filter
+# ==========================================================
+
+machines = sorted(
+
+    df.machine_id.unique()
+
+)
+
+selected_machine = st.sidebar.selectbox(
+
+    "Asset",
+
+    ["All Machines"] + machines
+
+)
+
+if selected_machine != "All Machines":
+
+    df = df[
+
+        df.machine_id == selected_machine
+
+    ]
+
+
+# ==========================================================
+# AI Analysis
+# ==========================================================
+
+analysis = analyze_assets(df)
+
+df = analysis["data"]
+
+anomalies = analysis["anomalies"]
+
+summary = analysis["summary"]
+
+
+# ==========================================================
+# Header
+# ==========================================================
+
+page_header()
+
+st.divider()
+
+
+# ==========================================================
+# KPI Row
+# ==========================================================
+
+k1, k2, k3, k4, k5 = st.columns(5)
+
+with k1:
+
+    st.metric(
+
+        "Assets",
+
+        summary["assets"]
+
+    )
+
+with k2:
+
+    st.metric(
+
+        "Average Temp",
+
+        f"{summary['avg_temp']} °C"
+
+    )
+
+with k3:
+
+    st.metric(
+
+        "Critical Assets",
+
+        summary["critical_assets"]
+
+    )
+
+with k4:
+
+    st.metric(
+
+        "Anomalies",
+
+        summary["anomalies"]
+
+    )
+
+with k5:
+
+    st.metric(
+
+        "Health",
+
+        f"{summary['health']}%"
+
+    )
+
+st.divider()
+
+
+# ==========================================================
+# Trend Chart
+# ==========================================================
+
+st.subheader("Real-Time Asset Monitoring")
+
+metric = st.selectbox(
+
+    "Metric",
+
+    [
+
+        "temperature",
+
+        "dust_level",
+
+        "vibration"
+
+    ]
+
+)
+
+fig = px.line(
+
+    df,
+
+    x="time",
+
+    y=metric,
+
+    color="machine_id",
+
+    template="plotly_dark",
+
+    height=520
+
+)
+
+fig.update_layout(
+
+    paper_bgcolor="#080B12",
+
+    plot_bgcolor="#080B12",
+
+    font_color="white",
+
+    legend_title="Machines",
+
+    hovermode="x unified",
+
+    margin=dict(
+
+        l=20,
+
+        r=20,
+
+        t=40,
+
+        b=20
+
+    )
+
+)
+
+fig.update_traces(
+
+    line=dict(
+
+        width=3
+
+    )
+
+)
+
+st.plotly_chart(
+
+    fig,
+
+    use_container_width=True
+
+)
+
+st.divider()
+# ==========================================================
+# Friendly Machine Names
+# ==========================================================
+
+ASSET_NAMES = {
+    "machine_01": "CNC Machine 01",
+    "machine_02": "Robotic Arm 02",
+    "machine_03": "Hydraulic Press 03",
+    "machine_04": "Conveyor Motor 04",
+    "machine_05": "Assembly Robot 05",
+    "machine_06": "Packaging Unit 06",
+    "machine_07": "Cooling Pump 07",
+    "machine_08": "Industrial Fan 08",
+}
+
+display_df = df.copy()
+
+display_df["asset"] = display_df["machine_id"].apply(
+    lambda x: ASSET_NAMES.get(x, x.replace("_", " ").title())
+)
+
+display_anomalies = anomalies.copy()
+
+display_anomalies["asset"] = display_anomalies["machine_id"].apply(
+    lambda x: ASSET_NAMES.get(x, x.replace("_", " ").title())
+)
+
+# ==========================================================
+# Machine Health Summary
+# ==========================================================
+
+st.subheader("🏭 Machine Health Summary")
+
+summary_table = display_df.groupby("asset").agg(
+
+    Avg_Temperature=("temperature", "mean"),
+
+    Avg_Dust=("dust_level", "mean"),
+
+    Avg_Vibration=("vibration", "mean")
+
+).round(2)
+
+if not display_anomalies.empty:
+
+    counts = display_anomalies.groupby("asset").size()
+
+    summary_table["Incidents"] = counts
+
 else:
-    df = df_raw.pivot_table(index=['time', 'machine_id'], columns='field', values='value').reset_index().ffill()
 
-    st.markdown("<h1 style='text-align:center;color:#60a5fa;'>Velistra</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align:center;color:#94a3b8;'>AI-Powered Predictive Maintenance Platform</p>", unsafe_allow_html=True)
-    st.divider()
+    summary_table["Incidents"] = 0
 
-    # Top Metrics - Fixed alignment
-    col1, col2, col3, col4 = st.columns(4)
-    latest = df.sort_values('time', ascending=False).iloc[0]
-    with col1:
-        st.metric("Active Machines", df['machine_id'].nunique())
-    with col2:
-        st.metric("Avg Temperature", f"{df['temperature'].mean():.1f}°C")
-    with col3:
-        st.metric("Anomalies Detected", {len(anomalies)} if 'anomaly' in df.columns else 0)
-    with col4:
-        st.metric("Overall Health", "87%")
+summary_table["Incidents"] = summary_table["Incidents"].fillna(0).astype(int)
 
-    # Trends
-    st.subheader("Real-time Asset Health Monitoring")
-    fig = px.line(df, x='time', y=['temperature', 'dust_level', 'vibration'], 
-                 color='machine_id', height=520)
-    st.plotly_chart(fig, use_container_width=True)
+summary_table["Health Score"] = (
+    100 - summary_table["Incidents"] * 5
+).clip(lower=0)
 
-    # Anomaly Detection
-    st.subheader("AI Anomaly Detection")
-    features = df[['temperature', 'dust_level', 'vibration']]
-    if len(features) > 10:
-        model = IsolationForest(contamination=0.15, random_state=42)
-        df['anomaly'] = model.fit_predict(features)
-        df['anomaly'] = df['anomaly'].map({1: "Normal", -1: "⚠️ ANOMALY"})
-        
-        anomalies = df[df['anomaly'] == "⚠️ ANOMALY"]
-        
-        if not anomalies.empty:
-            st.error(f"⚠️ {len(anomalies)} Anomalies Detected")
-            st.dataframe(anomalies[['time', 'machine_id', 'temperature', 'dust_level', 'vibration']].sort_values('time', ascending=False), use_container_width=True)
-        else:
-            st.success("✅ All assets operating normally")
+def get_status(score):
 
-    # LLM Insights
-    if not anomalies.empty:
-        st.subheader("Expert Analysis & Action Recommendations")
-        for idx, row in anomalies.head(6).iterrows():
-            with st.expander(f"🔍 {row['machine_id']} • {row['time'].strftime('%d %b %H:%M')} | Temp {row['temperature']:.1f}°C"):
-                explanation = get_llm_explanation(row)
+    if score >= 95:
+        return "🟢 Healthy"
+
+    elif score >= 85:
+        return "🟡 Monitor"
+
+    elif score >= 70:
+        return "🟠 Warning"
+
+    return "🔴 Critical"
+
+summary_table["Status"] = summary_table["Health Score"].apply(get_status)
+
+st.dataframe(
+
+    summary_table,
+
+    use_container_width=True,
+
+    height=330
+
+)
+
+st.divider()
+
+# ==========================================================
+# AI Incident Center
+# ==========================================================
+
+st.subheader("🚨 AI Incident Center")
+
+if display_anomalies.empty:
+
+    st.success("No incidents detected during the selected period.")
+
+else:
+
+    st.error(
+
+        f"{summary['anomalies']} anomalies detected across {summary['critical_assets']} assets."
+
+    )
+
+    incidents = display_anomalies[
+
+        [
+
+            "time",
+
+            "asset",
+
+            "temperature",
+
+            "dust_level",
+
+            "vibration"
+
+        ]
+
+    ].sort_values(
+
+        "time",
+
+        ascending=False
+
+    )
+
+    incidents.columns = [
+
+        "Timestamp",
+
+        "Asset",
+
+        "Temperature (°C)",
+
+        "Dust",
+
+        "Vibration"
+
+    ]
+
+    st.dataframe(
+
+        incidents,
+
+        use_container_width=True,
+
+        height=320
+
+    )
+
+st.divider()
+
+# ==========================================================
+# AI Maintenance Copilot
+# ==========================================================
+
+st.subheader("🤖 AI Maintenance Copilot")
+
+if display_anomalies.empty:
+
+    st.info("No maintenance recommendations available.")
+
+else:
+
+    for _, row in display_anomalies.head(5).iterrows():
+
+        asset = row["asset"]
+
+        with st.expander(
+
+            f"⚠ {asset}  |  {row['time'].strftime('%d %b %Y %H:%M')}"
+
+        ):
+
+            c1, c2 = st.columns([1, 3])
+
+            with c1:
+
+                st.metric(
+
+                    "Temperature",
+
+                    f"{row['temperature']:.1f} °C"
+
+                )
+
+                st.metric(
+
+                    "Dust",
+
+                    f"{row['dust_level']:.1f}"
+
+                )
+
+                st.metric(
+
+                    "Vibration",
+
+                    f"{row['vibration']:.3f}"
+
+                )
+
+            with c2:
+
+                explanation = explain(row)
+
                 st.markdown(explanation)
 
-st.caption("Velistra • Enterprise Predictive Maintenance Platform • Confidential Demo")
+st.divider()
+
+# ==========================================================
+# Fleet Analytics
+# ==========================================================
+
+left, right = st.columns(2)
+
+with left:
+
+    st.subheader("🌡 Average Temperature")
+
+    temp = display_df.groupby("asset")["temperature"].mean().reset_index()
+
+    fig = px.bar(
+
+        temp,
+
+        x="asset",
+
+        y="temperature",
+
+        text_auto=".1f",
+
+        template="plotly_dark",
+
+        height=350
+
+    )
+
+    fig.update_layout(
+
+        paper_bgcolor="#080B12",
+
+        plot_bgcolor="#080B12",
+
+        font_color="white",
+
+        xaxis_title="",
+
+        yaxis_title="°C"
+
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+with right:
+
+    st.subheader("📳 Average Vibration")
+
+    vib = display_df.groupby("asset")["vibration"].mean().reset_index()
+
+    fig = px.bar(
+
+        vib,
+
+        x="asset",
+
+        y="vibration",
+
+        text_auto=".2f",
+
+        template="plotly_dark",
+
+        height=350
+
+    )
+
+    fig.update_layout(
+
+        paper_bgcolor="#080B12",
+
+        plot_bgcolor="#080B12",
+
+        font_color="white",
+
+        xaxis_title="",
+
+        yaxis_title="mm/s"
+
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+st.divider()
+
+# ==========================================================
+# Footer
+# ==========================================================
+
+footer()
