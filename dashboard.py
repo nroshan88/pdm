@@ -1,12 +1,21 @@
 import streamlit as st
 import plotly.express as px
+import pandas as pd
 
 from config import APP_NAME, APP_VERSION
 from ui import apply_theme, page_header, footer
 from influx_service import get_sensor_data
 from ai_service import analyze_assets, explain
+from decision_engine import DecisionEngine
+from rules_engine import RulesEngine
+from alert_service import AlertService
 
 
+decision_engine = DecisionEngine()
+
+rules_engine = RulesEngine()
+
+alert_service = AlertService()
 # ==========================================================
 # Page Configuration
 # ==========================================================
@@ -121,6 +130,56 @@ anomalies = analysis["anomalies"]
 summary = analysis["summary"]
 
 
+
+latest_assets = (
+
+    df
+
+    .sort_values("time")
+
+    .groupby("machine_id")
+
+    .tail(1)
+
+    .reset_index(drop=True)
+
+)
+decision_results=[]
+
+for _,row in latest_assets.iterrows():
+
+    history = (
+        df[
+            df.machine_id == row.machine_id
+        ]
+        .sort_values("time")
+        .tail(10)
+    )
+
+    decision=decision_engine.evaluate(
+
+        row,
+
+        row["if_prediction"],
+
+        history
+
+    )
+
+    decision=rules_engine.evaluate(decision)
+
+    alert=alert_service.process(decision)
+
+    decision_results.append({
+
+        **decision,
+
+        **alert
+
+    })
+
+decision_df=pd.DataFrame(decision_results)
+
 # ==========================================================
 # Header
 # ==========================================================
@@ -162,7 +221,7 @@ with k3:
 
         "Critical Assets",
 
-        summary["critical_assets"]
+        (decision_df["risk_level"]=="Critical").sum()
 
     )
 
@@ -172,7 +231,10 @@ with k4:
 
         "Anomalies",
 
-        summary["anomalies"]
+        (
+        decision_df["risk_level"]
+        !="Healthy"
+        ).sum()
 
     )
 
@@ -182,7 +244,8 @@ with k5:
 
         "Health",
 
-        f"{summary['health']}%"
+        f"{round(decision_df.health_score.mean(),1)}%"
+        
 
     )
 
@@ -327,36 +390,63 @@ else:
 
 summary_table["Incidents"] = summary_table["Incidents"].fillna(0).astype(int)
 
-summary_table["Health Score"] = (
-    100 - summary_table["Incidents"] * 5
-).clip(lower=0)
-
-def get_status(score):
-
-    if score >= 95:
-        return "🟢 Healthy"
-
-    elif score >= 85:
-        return "🟡 Monitor"
-
-    elif score >= 70:
-        return "🟠 Warning"
-
-    return "🔴 Critical"
-
-summary_table["Status"] = summary_table["Health Score"].apply(get_status)
-
-st.dataframe(
-
-    summary_table,
-
-    use_container_width=True,
-
-    height=330
-
+summary_table["Incidents"] = (
+    summary_table["Incidents"]
+    .fillna(0)
+    .astype(int)
 )
 
+# ==========================================================
+# AI Health Score from Decision Engine
+# ==========================================================
+summary_table = summary_table.reset_index()
+
+summary_table["machine_id"] = summary_table["asset"].map(
+    {v: k for k, v in ASSET_NAMES.items()}
+)
+
+summary_table = summary_table.merge(
+    decision_df[
+        [
+            "machine_id",
+            "health_score",
+            "risk_level"
+        ]
+    ],
+    on="machine_id",
+    how="left"
+)
+
+summary_table = summary_table.rename(columns={
+    "Avg_Temperature": "Temperature",
+    "Avg_Dust": "Dust",
+    "Avg_Vibration": "Vibration",
+    "health_score": "Health Score",
+    "risk_level": "Status"
+})
+
+display_summary = summary_table[
+    [
+        "asset",
+        "Temperature",
+        "Dust",
+        "Vibration",
+        "Incidents",
+        "Health Score",
+        "Status"
+    ]
+]
+
+st.dataframe(
+    display_summary,
+    use_container_width=True,
+    hide_index=True
+)
+
+
+
 st.divider()
+
 
 # ==========================================================
 # AI Incident Center
@@ -364,124 +454,229 @@ st.divider()
 
 st.subheader("🚨 AI Incident Center")
 
-if display_anomalies.empty:
+if decision_df.empty:
 
-    st.success("No incidents detected during the selected period.")
+    st.success("No active machine incidents.")
 
 else:
 
     st.error(
-
         f"{summary['anomalies']} anomalies detected across {summary['critical_assets']} assets."
+    )
+    healthy = (decision_df["risk_level"] == "Healthy").sum()
 
+    monitor = (decision_df["risk_level"] == "Monitor").sum()
+
+    warning = (decision_df["risk_level"] == "Warning").sum()
+
+    critical = (decision_df["risk_level"] == "Critical").sum()
+
+    c1, c2, c3, c4 = st.columns(4)
+
+    with c1:
+        st.success(f"🟢 Healthy\n\n{healthy}")
+
+    with c2:
+        st.warning(f"🟡 Monitor\n\n{monitor}")
+
+    with c3:
+        st.warning(f"🟠 Warning\n\n{warning}")
+
+    with c4:
+        st.error(f"🔴 Critical\n\n{critical}")
+
+    # Friendly asset names
+    incidents = decision_df.copy()
+
+    incidents["Machine"] = incidents["machine_id"].apply(
+        lambda x: ASSET_NAMES.get(x, x)
     )
 
-    incidents = display_anomalies[
+    risk_icons = {
+        "Healthy": "🟢 Healthy",
+        "Monitor": "🟡 Monitor",
+        "Warning": "🟠 Warning",
+        "Critical": "🔴 Critical"
+    }
+
+    incidents["Risk Level"] = incidents["risk_level"].map(
+        risk_icons
+    )
+
+fleet = decision_df.merge(
+
+    latest_assets[
 
         [
 
-            "time",
-
-            "asset",
+            "machine_id",
 
             "temperature",
 
-            "dust_level",
+            "vibration",
 
-            "vibration"
+            "dust_level"
 
         ]
 
-    ].sort_values(
+    ],
 
-        "time",
+    on="machine_id"
 
-        ascending=False
+)
 
-    )
+fleet = fleet[
 
-    incidents.columns = [
+    [
 
-        "Timestamp",
+        "machine_id",
 
-        "Asset",
+        "health_score",
 
-        "Temperature (°C)",
+        "risk_level",
 
-        "Dust",
+        "failure_probability",
 
-        "Vibration"
+        "trend",
+
+        "recommended_action",
+
+        "notification"
 
     ]
 
-    st.dataframe(
+].sort_values(
 
-        incidents,
+    "failure_probability",
 
-        use_container_width=True,
+    ascending=False
 
-        height=320
+)
 
-    )
+fleet.columns = [
 
+    "Machine",
+
+    "Health Score",
+
+    "Risk",
+
+    "Failure Probability",
+
+    "Trend",
+
+    "Recommended Action",
+
+    "Notification"
+
+]
+
+st.dataframe(
+
+    fleet,
+
+    use_container_width=True,
+
+    hide_index=True
+
+)
 st.divider()
-
 # ==========================================================
 # AI Maintenance Copilot
 # ==========================================================
 
 st.subheader("🤖 AI Maintenance Copilot")
 
-if display_anomalies.empty:
+# Show only machines that actually need attention
+copilot_df = decision_df[
+    decision_df["risk_level"].isin(["Monitor", "Warning", "Critical"])
+].copy()
 
-    st.info("No maintenance recommendations available.")
+# Highest risk first
+risk_order={
+
+    "Critical":4,
+
+    "Warning":3,
+
+    "Monitor":2,
+
+    "Healthy":1
+
+}
+
+copilot_df["priority"] = copilot_df["risk_level"].map(risk_order)
+
+copilot_df = copilot_df.sort_values(
+    ["priority", "failure_probability"],
+    ascending=[False, False]
+)
+
+if copilot_df.empty:
+
+    st.success("✅ All monitored assets are operating normally.")
 
 else:
 
-    for _, row in display_anomalies.head(5).iterrows():
+    latest_lookup = latest_assets.set_index("machine_id")
 
-        asset = row["asset"]
+    for _, decision in copilot_df.iterrows():
+
+        machine = decision["machine_id"]
+
+        row = latest_lookup.loc[machine]
+
+        asset = ASSET_NAMES.get(machine, machine)
 
         with st.expander(
 
-            f"⚠ {asset}  |  {row['time'].strftime('%d %b %Y %H:%M')}"
+            f"{decision['risk_level']} • {asset}"
 
         ):
 
-            c1, c2 = st.columns([1, 3])
+            left, right = st.columns([1, 3])
 
-            with c1:
+            with left:
 
                 st.metric(
-
-                    "Temperature",
-
-                    f"{row['temperature']:.1f} °C"
-
+                    "Health",
+                    f"{decision['health_score']:.1f}%"
                 )
 
                 st.metric(
-
-                    "Dust",
-
-                    f"{row['dust_level']:.1f}"
-
+                    "Failure Risk",
+                    f"{decision['failure_probability']:.1f}%"
                 )
 
                 st.metric(
-
-                    "Vibration",
-
-                    f"{row['vibration']:.3f}"
-
+                    "Trend",
+                    decision["trend"]
                 )
 
-            with c2:
+            with right:
 
-                explanation = explain(row)
+                st.info(
+                    f"**Recommended Action:**\n\n{decision['recommended_action']}"
+                )
 
-                st.markdown(explanation)
+                st.caption(
+                    f"Notification: {decision['notification']}"
+                )
 
+                # Only call the LLM when needed
+                if decision["requires_llm"]:
+
+                    llm_row = row.to_dict()
+
+                    llm_row.update(decision.to_dict())
+
+                    st.markdown(explain(llm_row))
+
+                else:
+
+                    st.success(
+                        "Machine is stable. Continue monitoring."
+                    )
 st.divider()
 
 # ==========================================================
@@ -567,6 +762,47 @@ with right:
     st.plotly_chart(fig, use_container_width=True)
 
 st.divider()
+
+st.subheader("📜 Alert History")
+
+history=pd.DataFrame(
+
+alert_service.get_history()
+
+)
+
+history = history[[
+    "timestamp",
+    "machine_id",
+    "risk_level",
+    "failure_probability",
+    "priority",
+    "notification",
+    "reason"
+]]
+
+history.columns=[
+    "Time",
+    "Machine",
+    "Risk",
+    "Failure %",
+    "Priority",
+    "Notification",
+    "Reason"
+]
+
+
+if not history.empty:
+
+    st.dataframe(
+
+        history,
+
+        use_container_width=True,
+
+        hide_index=True
+
+    )
 
 # ==========================================================
 # Footer

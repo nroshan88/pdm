@@ -36,3 +36,34 @@ APP_NAME = "Velistra"
 APP_VERSION = "v2.0"
 
 COMPANY = "Velistra Technologies"
+
+# ==========================================
+# AI Decision Engine Configuration
+# ==========================================
+
+AI_CONFIG = {
+
+    # Isolation Forest
+    "contamination": 0.10,
+
+    # Confidence thresholds
+    "warning_confidence": 50,
+    "high_confidence": 70,
+    "critical_confidence": 85,
+
+    # Persistence
+    "persistence_samples": 5,
+
+    # Trend window
+    "trend_window": 5,
+
+    # Machine Health Score
+    "ideal_temperature": 45,
+    "ideal_vibration": 0.80,
+    "ideal_dust": 35,
+
+    # Maximum acceptable values
+    "max_temperature": 90,
+    "max_vibration": 2.50,
+    "max_dust": 100
+}

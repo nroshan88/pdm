@@ -191,7 +191,7 @@ while True:
         # baseline behaviour
         reading["temperature"] += (
 
-            profile["temp"] - 45
+            profile["temp"] - 25 # earlier 45
 
         )
 
@@ -203,13 +203,13 @@ while True:
 
         reading["dust_level"] += (
 
-            profile["dust"] - 22
+            profile["dust"] - 5  # 22
 
         )
 
         reading["humidity"] += (
 
-            profile["humidity"] - 55
+            profile["humidity"] - 15 # 55
 
         )
 
