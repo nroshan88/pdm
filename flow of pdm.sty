@@ -1,306 +1,55 @@
+PLC / Sensors
+      │
+      ▼
 InfluxDB
-     │
-     ▼
-ai_service.py
-(Isolation Forest / future AI model)
-     │
-     ▼
-DecisionEngine v3
-     │
-     ├── Health Score
-     ├── Failure Probability
-     ├── Risk Level
-     ├── Trend
-     ├── Priority
-     ├── Recommended Action
-     └── Notification
-     │
-     ▼
-RulesEngine
-(decides whether to notify)
-     │
-     ▼
-AlertService
-(stores validated events)
-     │
-     ▼
-Dashboard
-
-
-
-
-Excellent. I think this is the right point to stop patching and actually design the Decision Engine like a commercial product.
-
-Looking at your architecture now:
-
-MQTT
-      ↓
-InfluxDB
-      ↓
-Python Collector
-      ↓
-AI Service (Anomaly Detection)
-      ↓
-Decision Engine  ← Brain
-      ↓
-Rules Engine
-      ↓
-Alert Service
-      ↓
-Dashboard / WhatsApp / Email
-
-This is exactly how many industrial predictive maintenance platforms are structured. The Decision Engine should now become the "brain" that converts raw sensor values into business decisions.
-
-Velistra Decision Engine v3.0
-
-Instead of having many unrelated functions, structure it into six logical stages.
-
-Latest Sensor Reading
-        │
-        ▼
-1. Health Assessment
-        │
-        ▼
-2. Trend Analysis
-        │
-        ▼
-3. Failure Probability
-        │
-        ▼
-4. Risk Classification
-        │
-        ▼
-5. Maintenance Recommendation
-        │
-        ▼
-6. Notification Decision
-
-Each stage has a single responsibility.
-
-Stage 1 — Health Assessment
-
-Input
-
-Temperature
-Vibration
-Dust
-
-Output
-
-Health Score
-
-Range
-
-0-100
-
-Example
-
-98  Healthy
-
-90  Excellent
-
-82  Good
-
-71  Needs Monitoring
-
-59  Poor
-
-30  Critical
-
-This should be entirely deterministic and not depend on AI.
-
-Stage 2 — Trend Analysis
-
-Input
-
-Last 10 readings
-
-Output
-
-Stable
-
-Increasing
-
-Rapidly Increasing
-
-Recovering
-
-Only use historical sensor values.
-
-No AI.
-
-Stage 3 — Failure Probability
-
-Inputs
-
-Health Score
-
+      │
+      ▼
+Feature Engineering
+      │
+      ├── Rolling Mean
+      ├── Rolling Std Dev
+      ├── Z-Score
+      ├── EWMA Trend
+      │
+      ▼
 Isolation Forest
-
-Trend
-
-Temperature
-
-Dust
-
-Vibration
-
-Output
-
-Failure Probability %
-
-Example
-
-Healthy machine
-
-Health = 96
-
-Trend Stable
-
-Normal sensors
-
-↓
-
-Failure Probability = 4%
-
-Example
-
-Health = 65
-
-Trend Increasing
-
-High vibration
-
-↓
-
-Failure Probability = 48%
-
-Example
-
-Health = 32
-
-Rapid temperature rise
-
-Isolation Forest anomaly
-
-↓
-
-Failure Probability = 92%
-
-This is much easier for customers to understand than "confidence."
-
-Stage 4 — Risk Classification
-
-Instead of many scattered if statements, use one mapping.
-
-0-20
-
-Healthy
-
-21-50
-
-Monitor
-
-51-80
-
-Warning
-
-81-100
-
-Critical
-
-Risk should primarily follow failure probability, with health score acting as an override when it's very poor.
-
-Stage 5 — Maintenance Recommendation
-
-This is where the Decision Engine becomes valuable.
-
-Example mapping:
-
-Healthy
-
-↓
-
-Continue normal production.
-Monitor
-
-↓
-
-Inspect during next preventive maintenance window.
-Warning
-
-↓
-
-Schedule maintenance within 24 hours.
-Critical
-
-↓
-
-Immediate shutdown inspection recommended.
-
-Later, this can become asset-specific (e.g., different advice for pumps vs. furnaces).
-
-Stage 6 — Notification Policy
-
-The Decision Engine should decide whether an alert is warranted, but the Rules Engine should decide whether it is actually sent.
-
-For example:
-
-Healthy
-
-↓
-
-Dashboard only
-Monitor
-
-↓
-
-Dashboard only
-Warning
-
-↓
-
-Dashboard
-
-Email
-Critical
-
-↓
-
-Dashboard
-
-WhatsApp
-
-Email
-
-SMS
-
-The Rules Engine can still suppress duplicates, enforce cooldowns, or require persistence before sending.
-
-Output Object
-
-Every machine evaluation should return a single, consistent structure:
-
-{
-    "machine_id": "...",
-
-    "health_score": 87.4,
-
-    "failure_probability": 23.5,
-
-    "risk_level": "Monitor",
-
-    "priority": "P3",
-
-    "trend": "Increasing",
-
-    "recommended_action":
-        "Inspect during next preventive maintenance window.",
-
-    "notification":
-        "Dashboard Only",
-
-    "send_alert": False
-}
-
-This gives every downstream component a stable contract.
+      │
+      ▼
+Combined AI Anomaly Score (0–100)
+      │
+      ▼
+Decision Engine
+      │
+      ├── Health Score
+      ├── Failure Probability
+      ├── Risk Classification
+      ├── Priority
+      ├── Recommendation
+      └── Notification Policy
+      │
+      ▼
+Rules Engine
+      │
+      ▼
+Alert Service
+      │
+      ▼
+Dashboard + AI Copilot
+
+
+
+
+Where I think Velistra is today
+
+I would describe your current system like this:
+
+Velistra AI v3.5
+
+✅ Multi-model anomaly detection (Isolation Forest + Z-score + EWMA)
+✅ Engineering-based health scoring
+✅ Risk assessment and prioritization
+✅ Explainable recommendations
+✅ Rule validation before alerts
+✅ Production-ready architecture for human feedback
+⏳ Learning from customer outcomes (next phase)
+⏳ Supervised failure prediction (XGBoost after sufficient labeled data)

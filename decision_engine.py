@@ -107,7 +107,7 @@ class DecisionEngine:
     # FAILURE probability
     # =====================================================
 
-    def calculate_failure_probability(self, health, anomaly, trend, row):
+    def calculate_failure_probability(self, health, anomaly, anomaly_score, trend, row):
 
         """
         Estimate probability (%) of equipment failure in the near future
@@ -116,9 +116,30 @@ class DecisionEngine:
 
         probability = 100 - health
 
-        # Isolation Forest anomaly
+# ---------------------------------------------
+# AI Anomaly Score Contribution
+# ---------------------------------------------
+
+        if anomaly_score >= 80:
+
+            probability += 20
+
+        elif anomaly_score >= 60:
+
+            probability += 15
+
+        elif anomaly_score >= 40:
+
+            probability += 8
+
+        elif anomaly_score >= 20:
+
+            probability += 3
+
+# Extra confidence if Isolation Forest also agrees
         if anomaly == -1:
-            probability += 10
+
+            probability += 5
 
         # Trend contribution
         if trend == "Increasing":
@@ -286,6 +307,8 @@ class DecisionEngine:
             health,
 
             anomaly,
+
+            row["anomaly_score"],
 
             trend,
 
